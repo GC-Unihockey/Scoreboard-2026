@@ -58,7 +58,7 @@ th{color:var(--muted);font-weight:500;font-size:12px}tr:last-child td{border-bot
 @media(max-width:900px){.sb,.two{grid-template-columns:minmax(0,1fr)}.clock{margin-left:0}main{padding:12px 12px 40px}.top{padding:10px 12px}th,td{padding:8px}.btn{min-height:40px}}
 dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:18px 20px;width:min(520px,calc(100vw - 24px))}
 dialog::backdrop{background:rgba(0,0,0,.6)}dialog h3{margin:0 0 4px;font-size:16px}
-select{background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:6px 8px;font:inherit;max-width:100%}select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.bar input{width:84px}select,.bar input{background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:6px 8px;font:inherit;max-width:100%}select:focus-visible,.bar input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .bar{display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center;margin-bottom:10px;font-size:13px}.bar label{display:flex;flex-wrap:wrap;align-items:center;gap:8px;color:var(--muted)}
 details.past{margin-top:10px}details.past summary{cursor:pointer;padding:8px 0;color:var(--muted)}details.past .wrap{max-height:420px;overflow-y:auto}
 dialog label{display:block;margin:12px 0 0;font-size:13px;color:var(--muted)}
@@ -136,7 +136,7 @@ function plan(p){
 function past(p){return `<div class="wrap"><table><thead><tr><th>Date</th><th>League</th><th>Game</th><th>Game ID</th><th>Entry</th></tr></thead><tbody>${p.past.map((g,i)=>`<tr><td>${when(g.start)}</td><td>${esc(g.liga)}</td><td>${esc(g.title)}</td><td>${esc(g.game_id)}</td><td><button class="btn sm" data-k="del${esc(g.game_id)}" data-del="${i}">Delete</button></td></tr>`).join('')}</tbody></table></div>`}
 const opts=(list,cur)=>list.map(([v,t])=>`<option value="${esc(v)}" ${v===cur?'selected':''}>${esc(t)}</option>`).join('');
 const LEAD=[[0,'just in time'],[5,'5 minutes before'],[10,'10 minutes before'],[15,'15 minutes before']];
-function leadBar(c){return `<label>Stream starts <select data-k="sl" data-set="stream_lead_min">${opts(LEAD,c.stream_lead_min)}</select></label><label>Recording starts <select data-k="rl" data-set="record_lead_min">${opts(LEAD,c.record_lead_min)}</select></label><span class="muted">relative to the game start; both stop 180 minutes after the stream start or when the game is finished</span>`}
+function leadBar(c){return `<label>Stream starts <select data-k="sl" data-set="stream_lead_min">${opts(LEAD,c.stream_lead_min)}</select></label><label>Recording starts <select data-k="rl" data-set="record_lead_min">${opts(LEAD,c.record_lead_min)}</select></label><label>Duration <input type="number" min="1" max="1440" step="1" inputmode="numeric" data-k="du" data-set="duration_min" value="${c.duration_min}"> minutes</label><span class="muted">Start is relative to the game start. Both stop after the duration, counted from the stream start, or when the game is finished. A running game keeps its stop time.</span>`}
 function fileBar(p){const f=p.files.includes(p.file)?p.files:[p.file,...p.files];return `<label>Plan file <select data-k="pf" data-set="plan_file">${opts(f.map(x=>[x,x]),p.file)}</select></label><span class="muted">used by the generator, auto stream and this page</span>`}
 function auto(s){
   const a=s.status;if(!a)return `<div class="panel muted">${s.active==='active'?'No status from the service yet.':'Auto stream is not running.'}</div>`;

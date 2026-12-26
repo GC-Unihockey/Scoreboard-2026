@@ -14,14 +14,18 @@ DEFAULTS = {
     "plan_file": "Stream_Planning.csv",   # file name inside PLAN_DIR
     "stream_lead_min": 15,                # stream starts this long before the game
     "record_lead_min": 15,                # recording starts this long before the game
+    "duration_min": 180,                  # stream and recording stop this long after the stream start
 }
 LEADS = (0, 5, 10, 15)
+MAX_DURATION = 1440
 
 
 def valid(name, value):
     if name == "plan_file":
         return (isinstance(value, str) and value.lower().endswith(".csv") and value == os.path.basename(value)
                 and "\\" not in value and not value.startswith("."))
+    if name == "duration_min":
+        return type(value) is int and 1 <= value <= MAX_DURATION
     return name in DEFAULTS and type(value) is int and value in LEADS
 
 

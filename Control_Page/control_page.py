@@ -45,7 +45,7 @@ BOOT = {
 }
 LOG_LINES = 200
 MAX_BODY = 65536
-PAST_AFTER = timedelta(hours=3)   # a game counts as past this long after its start: no stream runs any more
+PAST_AFTER_MIN = 180   # a game counts as past this long after its start, or after the set duration if that is longer
 STATE_TTL_S = 1.0
 CSV_TTL_S = 30.0
 
@@ -89,7 +89,8 @@ def parse_row(row):
 
 
 def is_past(start, now):
-    return datetime.fromisoformat(start) + PAST_AFTER < now
+    minutes = max(PAST_AFTER_MIN, host_settings.load()["duration_min"])
+    return datetime.fromisoformat(start) + timedelta(minutes=minutes) < now
 
 
 def read_plan(path, now):
@@ -331,6 +332,8 @@ class Handler(BaseHTTPRequestHandler):
             raise Refused(502, f"{' '.join(args)} failed: {err or code}")
 
     def _settings(self, body, who):
+        if "duration_min" in body and not host_settings.valid("duration_min", body["duration_min"]):
+            raise Refused(400, f"The duration must be a whole number from 1 to {host_settings.MAX_DURATION} minutes")
         if not body or not all(host_settings.valid(k, v) for k, v in body.items()):
             raise Refused(400, "unknown setting or value")
         if "plan_file" in body and not host_settings.is_plan(host_settings.PLAN_DIR / body["plan_file"]):

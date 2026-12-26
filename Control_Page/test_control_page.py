@@ -182,6 +182,20 @@ class Tests(unittest.TestCase):
             self.assertEqual(self.post("settings", {"plan_file": name})[0], c, name)
         self.assertEqual(hs.load()["plan_file"], "Cup.csv")
 
+    def test_duration(self):
+        for good in (1, 97, 210, 1440):
+            code, s = self.post("settings", {"duration_min": good})
+            self.assertEqual((code, s["settings"]["duration_min"]), (200, good))
+        for bad in (0, -5, 1441, 90.5, "90", None, True):
+            code, s = self.post("settings", {"duration_min": bad})
+            self.assertEqual(code, 400, bad)
+            self.assertIn("whole number", s["error"])
+        now = datetime(2027, 1, 9, 13, 30)
+        hs.save(duration_min=60)
+        self.assertTrue(cp.is_past("2027-01-09T10:00:00", now))
+        hs.save(duration_min=240)
+        self.assertFalse(cp.is_past("2027-01-09T10:00:00", now))   # may still be streaming
+
     def test_start_settings(self):
         code, s = self.post("settings", {"stream_lead_min": 5})
         self.assertEqual((code, s["settings"]["stream_lead_min"], s["settings"]["record_lead_min"]), (200, 5, 15))

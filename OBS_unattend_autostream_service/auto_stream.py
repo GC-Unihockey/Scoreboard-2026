@@ -36,8 +36,7 @@ COMPANION_VAR_GAME_LIST_TODAY = "Game_List_Today"
 CSV_SEPARATOR = ";"  # can be "," or ";"
 
 # Timing (minutes)
-# How long before the game stream and recording start: set on the control page, see host_settings.py
-DURATION_MINUTES = 180 #150
+# How long before the game stream and recording start, and how long they run: set on the control page, see host_settings.py
 
 # Reload CSV only while no game of this service is running
 CSV_RELOAD_IDLE_EVERY_SECONDS = 5 * 60
@@ -293,13 +292,13 @@ def fetch_game_status(game_id: str) -> Optional[str]:
 # -------------------------
 # SCHEDULE
 # -------------------------
-def apply_leads(plans: List[GamePlan], stream_lead: int, record_lead: int) -> List[GamePlan]:
-    """The stream runs DURATION_MINUTES from its start; the recording ends with it."""
+def apply_times(plans: List[GamePlan], settings: Dict[str, object]) -> List[GamePlan]:
+    """The stream runs duration_min from its start; the recording ends with it."""
     out = []
     for p in plans:
-        start = p.game_start - timedelta(minutes=stream_lead)
-        out.append(replace(p, start_time=start, stop_time=start + timedelta(minutes=DURATION_MINUTES),
-                           record_start_time=p.game_start - timedelta(minutes=record_lead)))
+        start = p.game_start - timedelta(minutes=settings["stream_lead_min"])
+        out.append(replace(p, start_time=start, stop_time=start + timedelta(minutes=settings["duration_min"]),
+                           record_start_time=p.game_start - timedelta(minutes=settings["record_lead_min"])))
     return sorted(out, key=lambda p: p.start_time)
 
 
@@ -402,7 +401,7 @@ def main():
         new_settings = host_settings.load()
         if new_settings != settings:
             log.info("SETTINGS: %s", new_settings)
-        leads_changed = any(new_settings[k] != settings.get(k) for k in ("stream_lead_min", "record_lead_min"))
+        times_changed = any(new_settings[k] != settings.get(k) for k in ("stream_lead_min", "record_lead_min", "duration_min"))
         settings = new_settings
         plan_file = host_settings.plan_path(settings)
         file_changed = plan_file != last_plan_file
@@ -422,8 +421,8 @@ def main():
                     if file_changed:
                         plans = []   # never go on with the games of the other file
                     plans, last_csv_skipped = load_game_plans(str(plan_file), CSV_SEPARATOR, tz)
-                    plans = apply_leads(plans, settings["stream_lead_min"], settings["record_lead_min"])
-                    leads_changed = False
+                    plans = apply_times(plans, settings)
+                    times_changed = False
                     last_plan_file = plan_file
                     last_csv_reload = time.time()
                     last_csv_mtime = mtime
@@ -434,8 +433,8 @@ def main():
                 except Exception as e:
                     log.error("CSV load failed: %s", e)
 
-        if leads_changed:   # also while a game runs: its stop time stays, later games move
-            plans = apply_leads(plans, settings["stream_lead_min"], settings["record_lead_min"])
+        if times_changed:   # also while a game runs: its stop time stays, later games move
+            plans = apply_times(plans, settings)
             log_upcoming(plans, now, UPCOMING_LIST_COUNT)
 
         # -------------------------
@@ -519,7 +518,7 @@ def main():
             "config": {
                 "lead_minutes": settings["stream_lead_min"],
                 "record_lead_minutes": settings["record_lead_min"],
-                "duration_minutes": DURATION_MINUTES,
+                "duration_minutes": settings["duration_min"],
                 "main_loop_seconds": MAIN_LOOP_SECONDS,
                 "csv_reload_idle_every_seconds": CSV_RELOAD_IDLE_EVERY_SECONDS,
                 "game_status_check_every_seconds": GAME_STATUS_CHECK_EVERY_SECONDS,
