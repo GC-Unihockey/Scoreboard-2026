@@ -14,6 +14,7 @@ Features:
 import csv
 import logging
 import re
+import sys
 from datetime import datetime
 from pathlib import Path
 from typing import List, Dict, Set, Optional
@@ -21,11 +22,14 @@ from zoneinfo import ZoneInfo
 
 import requests
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import host_settings
+
 
 # -------------------------
 # CONFIG
 # -------------------------
-CSV_PATH = "/mnt/One_Drive/01_GC_Streaming_Sharing/Stream_Planning.csv"
+CSV_PATH = str(host_settings.plan_path())   # selected on the control page
 CSV_SEPARATOR = ";"
 
 TZ_LOCAL = "Europe/Zurich"
@@ -200,7 +204,7 @@ def run_once():
 
 
 def main():
-    log.info("Stream Planning Updater started (run once mode)")
+    log.info("Stream Planning Updater started (run once mode), file: %s", CSV_PATH)
     run_once()
     log.info("Stream Planning Updater finished")
 

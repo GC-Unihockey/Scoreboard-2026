@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 import csv
+import sys
 import threading
 import time
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, date
 from zoneinfo import ZoneInfo
 from pathlib import Path
@@ -12,6 +13,8 @@ from typing import Optional, List, Tuple, Dict
 import requests
 
 from hub_control import HubClient, HubController
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import host_settings
 from status_web import StatusStore, run_web as run_status_web
 
 
@@ -29,12 +32,11 @@ COMPANION_VAR_RECORD = "Record_Auto"
 # Update this variable with today's leagues list
 COMPANION_VAR_GAME_LIST_TODAY = "Game_List_Today"
 
-# CSV
-STREAM_PLANNING_FILE = "/mnt/One_Drive/01_GC_Streaming_Sharing/Stream_Planning.csv"
+# CSV (which file: selected on the control page, see host_settings.py)
 CSV_SEPARATOR = ";"  # can be "," or ";"
 
 # Timing (minutes)
-LEAD_MINUTES = 25 #25
+# How long before the game stream and recording start: set on the control page, see host_settings.py
 DURATION_MINUTES = 180 #150
 
 # Reload CSV only while no game of this service is running
@@ -85,6 +87,7 @@ class GamePlan:
     game_start: datetime
     start_time: datetime
     stop_time: datetime
+    record_start_time: datetime
     stream_server: Optional[str]
     stream_key: Optional[str]
 
@@ -232,16 +235,14 @@ def load_game_plans(path: str, sep: str, tz: ZoneInfo) -> Tuple[List[GamePlan], 
             dt_naive = datetime.strptime(f"{date_s} {time_s}", "%d.%m.%Y %H:%M:%S")
             game_start = dt_naive.replace(tzinfo=tz)
 
-            start_time = game_start - timedelta(minutes=LEAD_MINUTES)
-            stop_time = start_time + timedelta(minutes=DURATION_MINUTES)
-
             # Ignore games without complete stream info
             if not (server and key):
                 skipped_missing_stream += 1
                 continue
 
             # IMPORTANT: plan_id must be unique even if Game_ID repeats (e.g. your tests!)
-            plan_id = f"{game_id}|{start_time.isoformat()}"
+            # and must not change with the start settings, or a running game would start again
+            plan_id = f"{game_id}|{game_start.isoformat()}"
 
             plans.append(
                 GamePlan(
@@ -250,8 +251,9 @@ def load_game_plans(path: str, sep: str, tz: ZoneInfo) -> Tuple[List[GamePlan], 
                     short_title=short_title,
                     game_id=game_id,
                     game_start=game_start,
-                    start_time=start_time,
-                    stop_time=stop_time,
+                    start_time=game_start,
+                    stop_time=game_start,
+                    record_start_time=game_start,
                     stream_server=server,
                     stream_key=key,
                 )
@@ -291,6 +293,22 @@ def fetch_game_status(game_id: str) -> Optional[str]:
 # -------------------------
 # SCHEDULE
 # -------------------------
+def apply_leads(plans: List[GamePlan], stream_lead: int, record_lead: int) -> List[GamePlan]:
+    """The stream runs DURATION_MINUTES from its start; the recording ends with it."""
+    out = []
+    for p in plans:
+        start = p.game_start - timedelta(minutes=stream_lead)
+        out.append(replace(p, start_time=start, stop_time=start + timedelta(minutes=DURATION_MINUTES),
+                           record_start_time=p.game_start - timedelta(minutes=record_lead)))
+    return sorted(out, key=lambda p: p.start_time)
+
+
+def loop_pause(plans: List[GamePlan], now: datetime, pause: float) -> float:
+    """Wake up exactly when the next stream or recording starts or stops."""
+    due = [(t - now).total_seconds() for p in plans for t in (p.start_time, p.record_start_time, p.stop_time) if t > now]
+    return max(0.05, min([pause] + due))
+
+
 def upcoming_plans(plans: List[GamePlan], now: datetime, n: int) -> List[GamePlan]:
     future = [p for p in plans if p.start_time > now]
     return future[:n]
@@ -304,6 +322,8 @@ def plan_to_status_dict(p: GamePlan, now: Optional[datetime] = None) -> Dict[str
         "game_id": p.game_id,
         "start_time": fmt_dt(p.start_time),
         "stop_time": fmt_dt(p.stop_time),
+        "game_start": fmt_dt(p.game_start),
+        "record_start_time": fmt_dt(p.record_start_time),
         "stream_server": p.stream_server,
         "stream_key": p.stream_key,
     }
@@ -359,6 +379,8 @@ def main():
     last_csv_mtime = 0.0
     last_csv_reload_reason: Optional[str] = None
     last_csv_skipped = 0
+    settings: Dict[str, object] = {}
+    last_plan_file: Optional[Path] = None
 
     last_mode: Optional[str] = None
     last_companion: Optional[Tuple[bool, str]] = None
@@ -377,19 +399,32 @@ def main():
         # -------------------------
         # CSV reload
         # -------------------------
+        new_settings = host_settings.load()
+        if new_settings != settings:
+            log.info("SETTINGS: %s", new_settings)
+        leads_changed = any(new_settings[k] != settings.get(k) for k in ("stream_lead_min", "record_lead_min"))
+        settings = new_settings
+        plan_file = host_settings.plan_path(settings)
+        file_changed = plan_file != last_plan_file
+
         try:
-            mtime = Path(STREAM_PLANNING_FILE).stat().st_mtime
+            mtime = plan_file.stat().st_mtime
         except OSError:
             mtime = 0.0
 
         csv_reloaded_this_loop = False
-        if not plans or not ctl.busy(now):
+        if file_changed or not plans or not ctl.busy(now):
             due_time = (time.time() - last_csv_reload) >= CSV_RELOAD_IDLE_EVERY_SECONDS
             due_mtime = (mtime != 0.0 and mtime != last_csv_mtime)
-            if due_time or due_mtime or not plans:
+            if file_changed or due_time or due_mtime or not plans:
                 try:
-                    reason = "mtime change" if due_mtime else "timer/initial"
-                    plans, last_csv_skipped = load_game_plans(STREAM_PLANNING_FILE, CSV_SEPARATOR, tz)
+                    reason = "file selected" if file_changed else "mtime change" if due_mtime else "timer/initial"
+                    if file_changed:
+                        plans = []   # never go on with the games of the other file
+                    plans, last_csv_skipped = load_game_plans(str(plan_file), CSV_SEPARATOR, tz)
+                    plans = apply_leads(plans, settings["stream_lead_min"], settings["record_lead_min"])
+                    leads_changed = False
+                    last_plan_file = plan_file
                     last_csv_reload = time.time()
                     last_csv_mtime = mtime
                     last_csv_reload_reason = reason
@@ -398,6 +433,10 @@ def main():
                     log_upcoming(plans, now, UPCOMING_LIST_COUNT)
                 except Exception as e:
                     log.error("CSV load failed: %s", e)
+
+        if leads_changed:   # also while a game runs: its stop time stays, later games move
+            plans = apply_leads(plans, settings["stream_lead_min"], settings["record_lead_min"])
+            log_upcoming(plans, now, UPCOMING_LIST_COUNT)
 
         # -------------------------
         # Update Game_List_Today
@@ -468,7 +507,7 @@ def main():
                 plan_to_status_dict(p, now) for p in upcoming_plans(plans, now, UPCOMING_LIST_COUNT)
             ],
 
-            "csv_path": STREAM_PLANNING_FILE,
+            "csv_path": str(plan_file),
             "csv_rows_loaded": len(plans),
             "csv_rows_skipped": last_csv_skipped,
             "csv_last_reload": fmt_dt(datetime.fromtimestamp(last_csv_reload, tz=tz)) if last_csv_reload else None,
@@ -478,7 +517,8 @@ def main():
             "game_list_today": last_sent_game_list_today,
 
             "config": {
-                "lead_minutes": LEAD_MINUTES,
+                "lead_minutes": settings["stream_lead_min"],
+                "record_lead_minutes": settings["record_lead_min"],
                 "duration_minutes": DURATION_MINUTES,
                 "main_loop_seconds": MAIN_LOOP_SECONDS,
                 "csv_reload_idle_every_seconds": CSV_RELOAD_IDLE_EVERY_SECONDS,
@@ -486,7 +526,7 @@ def main():
             },
         })
 
-        time.sleep(WAITING_LOOP_SECONDS if ctl.waiting else MAIN_LOOP_SECONDS)
+        time.sleep(loop_pause(plans, datetime.now(tz=tz), WAITING_LOOP_SECONDS if ctl.waiting else MAIN_LOOP_SECONDS))
 
 
 if __name__ == "__main__":

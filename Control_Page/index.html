@@ -58,6 +58,9 @@ th{color:var(--muted);font-weight:500;font-size:12px}tr:last-child td{border-bot
 @media(max-width:900px){.sb,.two{grid-template-columns:minmax(0,1fr)}.clock{margin-left:0}main{padding:12px 12px 40px}.top{padding:10px 12px}th,td{padding:8px}.btn{min-height:40px}}
 dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:18px 20px;width:min(520px,calc(100vw - 24px))}
 dialog::backdrop{background:rgba(0,0,0,.6)}dialog h3{margin:0 0 4px;font-size:16px}
+select{background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:6px 8px;font:inherit;max-width:100%}select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.bar{display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center;margin-bottom:10px;font-size:13px}.bar label{display:flex;flex-wrap:wrap;align-items:center;gap:8px;color:var(--muted)}
+details.past{margin-top:10px}details.past summary{cursor:pointer;padding:8px 0;color:var(--muted)}details.past .wrap{max-height:420px;overflow-y:auto}
 dialog label{display:block;margin:12px 0 0;font-size:13px;color:var(--muted)}
 dialog input{display:block;width:100%;margin-top:4px;background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:8px;font:inherit}
 #kErr{color:#ffb3b5;min-height:20px;margin:10px 0 0;font-size:13px}.dlgBtns{display:flex;justify-content:flex-end;gap:8px;margin-top:8px}
@@ -72,8 +75,9 @@ dialog input{display:block;width:100%;margin-top:4px;background:var(--panel2);co
 <div class="cards" id="cards"></div>
 <div id="logBox" hidden><h2><span id="logName"></span> log <button class="btn sm" id="logClose">Close</button></h2><pre id="logs" tabindex="0"></pre></div>
 <h2>Scoreboard</h2><div id="sb"></div>
-<h2>Games and stream keys <span class="muted" id="planInfo"></span></h2><div id="plan"></div>
-<h2>Auto stream</h2><div id="au"></div>
+<h2>Games and stream keys <span class="muted" id="planInfo"></span></h2><div class="bar" id="planBar"></div><div id="plan"></div>
+<details class="past" id="pastBox" hidden><summary id="pastSum"></summary><div class="bar"><button class="btn" id="pastAll">Delete all past games</button></div><div id="past"></div></details>
+<h2>Auto stream</h2><div class="bar" id="auBar"></div><div id="au"></div>
 </main>
 <dialog id="dlg" aria-labelledby="kTitle"><form id="kForm" autocomplete="off">
 <h3 id="kTitle"></h3><div class="muted small" id="kSub"></div>
@@ -89,7 +93,7 @@ const tag=(t,c='')=>`<span class="tag ${c}">${esc(t)}</span>`, dash=v=>v===''||v
 const base=location.pathname.replace(/[^/]*$/,''), GAME='https://myapp.swissunihockey.ch/game-view/';
 const NAMES={scoreboard:'Scoreboard listener',streamdata:'Stream key generator',autostream:'Auto stream'};
 const BOOT={scoreboard:'Start on boot',streamdata:'Run on boot and daily at 06:00',autostream:'Start on boot'};
-let S=null,busy=null,openLog=null,edit=null,netErr=false;
+let planFile=null,S=null,busy=null,openLog=null,edit=null,netErr=false;
 const when=iso=>new Date(iso).toLocaleString('de-CH',{weekday:'short',day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'});
 const stamp=t=>{const m=/(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d)/.exec(t||'');return m?when(m[1]+'T'+m[2]):null};
 const conn=v=>v==null?tag('not checked yet'):v?tag('ok','ok'):tag('not reachable','bad');
@@ -129,37 +133,47 @@ function plan(p){
   if(p.error)return `<div class="panel">${esc(p.error)}</div>`;if(!p.games.length)return '<div class="panel muted">No games planned.</div>';
   return `<div class="wrap"><table><thead><tr><th>Date</th><th>League</th><th>Game</th><th>Game ID</th><th>Stream key</th></tr></thead><tbody>${p.games.map((g,i)=>`<tr><td>${when(g.start)}</td><td>${esc(g.liga)}</td><td>${esc(g.title)}</td><td><a href="${GAME}${encodeURIComponent(g.game_id)}" target="_blank" rel="noopener">${esc(g.game_id)}</a></td><td><button class="btn sm ${g.ready?'':'need'}" data-k="key${esc(g.game_id)}" data-key="${i}">${g.ready?'Key set':'No key'}</button></td></tr>`).join('')}</tbody></table></div>`;
 }
+function past(p){return `<div class="wrap"><table><thead><tr><th>Date</th><th>League</th><th>Game</th><th>Game ID</th><th>Entry</th></tr></thead><tbody>${p.past.map((g,i)=>`<tr><td>${when(g.start)}</td><td>${esc(g.liga)}</td><td>${esc(g.title)}</td><td>${esc(g.game_id)}</td><td><button class="btn sm" data-k="del${esc(g.game_id)}" data-del="${i}">Delete</button></td></tr>`).join('')}</tbody></table></div>`}
+const opts=(list,cur)=>list.map(([v,t])=>`<option value="${esc(v)}" ${v===cur?'selected':''}>${esc(t)}</option>`).join('');
+const LEAD=[[0,'just in time'],[5,'5 minutes before'],[10,'10 minutes before'],[25,'25 minutes before']];
+function leadBar(c){return `<label>Stream starts <select data-k="sl" data-set="stream_lead_min">${opts(LEAD,c.stream_lead_min)}</select></label><label>Recording starts <select data-k="rl" data-set="record_lead_min">${opts(LEAD,c.record_lead_min)}</select></label><span class="muted">relative to the game start; both stop 180 minutes after the stream start or when the game is finished</span>`}
+function fileBar(p){const f=p.files.includes(p.file)?p.files:[p.file,...p.files];return `<label>Plan file <select data-k="pf" data-set="plan_file">${opts(f.map(x=>[x,x]),p.file)}</select></label><span class="muted">used by the generator, auto stream and this page</span>`}
 function auto(s){
   const a=s.status;if(!a)return `<div class="panel muted">${s.active==='active'?'No status from the service yet.':'Auto stream is not running.'}</div>`;
   const e=n=>{const x=(a.engines||{})[n]||{};return `<dt>Engine ${n}</dt><dd>${x.state==='live'?tag('live'+(x.kbps?` ${x.kbps} kbit/s`:''),'live'):x.state==='connecting'?tag('connecting','warn'):tag(x.state||'unknown')}${x.error?`<div class="muted small">${esc(x.error)}</div>`:''}</dd>`};
   const st=v=>v==='on'?tag('on','live'):v==='skipped'?tag('not recorded, overlap'):tag(v||'waiting');
   const next=(a.upcoming_plans||[]).slice(0,5);
   return `<div class="two"><div class="panel"><dl class="kv"><dt>Stream_Auto</dt><dd>${tag(a.stream_auto?'on':'off',a.stream_auto?'ok':'')}</dd><dt>Record_Auto</dt><dd>${tag(a.record_auto?'on':'off',a.record_auto?'ok':'')}</dd>${e(1)}${e(2)}<dt>Recording</dt><dd>${tag(a.is_recording?'on':'off',a.is_recording?'live':'')}${a.record_file?`<div class="muted small">${esc(a.record_file)}</div>`:''}</dd><dt>Hub</dt><dd>${conn(a.hub_connected)}</dd><dt>Companion</dt><dd>${conn(a.companion_connected)}</dd><dt>unihockey.live</dt><dd>${conn(a.api_connected)}</dd></dl></div>
-  <div class="wrap left"><table><thead><tr><th>Game</th><th>Stream start</th><th>Stream stop</th><th>Engine</th><th>Stream</th><th>Recording</th></tr></thead><tbody>${(a.games||[]).map(g=>`<tr><td>${esc(g.name)}</td><td>${esc(g.start.slice(0,16))}</td><td>${esc(g.stop.slice(0,16))}</td><td>${dash(g.engine)}</td><td>${st(g.stream)}</td><td>${st(g.record)}</td></tr>`).join('')}${next.map(g=>`<tr class="muted"><td>${esc(g.liga)} ${esc(g.short_title)}</td><td>${esc(g.start_time.slice(0,16))}</td><td>${esc(g.stop_time.slice(0,16))}</td><td>–</td><td>planned</td><td>–</td></tr>`).join('')||((a.games||[]).length?'':'<tr><td colspan="6" class="muted">No games with a stream key planned.</td></tr>')}</tbody></table></div></div>`;
+  <div class="wrap left"><table><thead><tr><th>Game</th><th>Stream start</th><th>Stop</th><th>Engine</th><th>Stream</th><th>Recording</th></tr></thead><tbody>${(a.games||[]).map(g=>`<tr><td>${esc(g.name)}</td><td>${esc(g.start.slice(0,16))}</td><td>${esc(g.stop.slice(0,16))}</td><td>${dash(g.engine)}</td><td>${st(g.stream)}</td><td>${st(g.record)}</td></tr>`).join('')}${next.map(g=>`<tr class="muted"><td>${esc(g.liga)} ${esc(g.short_title)}</td><td>${esc(g.start_time.slice(0,16))}${g.record_start_time&&g.record_start_time!==g.start_time?`<br><span class="small">recording ${esc(g.record_start_time.slice(11,16))}</span>`:''}</td><td>${esc(g.stop_time.slice(0,16))}</td><td>–</td><td>planned</td><td>–</td></tr>`).join('')||((a.games||[]).length?'':'<tr><td colspan="6" class="muted">No games with a stream key planned.</td></tr>')}</tbody></table></div></div>`;
 }
 function render(){
   $('now').textContent=when(S.now);const N=Object.keys(NAMES);
   set('pills',N.map(n=>{const c=level(n,S[n])[0];return `<span class="pill ${c==='error'?'bad':c}">${NAMES[n]}</span>`}).join(''));
   set('cards',N.map(card).join(''));set('sb',board(S.scoreboard));
-  const p=S.streamdata.plan;set('planInfo',p.error?'':`${p.games.length} planned, ${p.games.filter(g=>!g.ready).length} without key`);set('plan',plan(p));set('au',auto(S.autostream));
+  const p=S.streamdata.plan;set('planInfo',p.error?'':`${p.games.length} planned, ${p.games.filter(g=>!g.ready).length} without key`);set('plan',plan(p));set('planBar',fileBar(p));set('auBar',leadBar(S.settings));
+  $('pastBox').hidden=!p.past.length;$('pastSum').textContent=`Past games (${p.past.length})`;set('past',p.past.length?past(p):'');set('au',auto(S.autostream));
 }
 let msgT;function say(t,good){clearTimeout(msgT);$('msg').innerHTML=t?`<div class="banner ${good?'good':''}">${esc(t)}</div>`:'';if(good)msgT=setTimeout(()=>say(''),5000)}
 async function call(path,body){const r=await fetch(base+'api/'+path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{cache:'no-store'});const j=await r.json().catch(()=>({}));if(!r.ok)throw Error(j.error||'HTTP '+r.status);return j}
 async function poll(){if(!busy&&!document.hidden)try{const s=await call('state');if(!busy){S=s;render()}if(netErr){netErr=false;say('')}}catch(e){netErr=true;say('Control page not reachable: '+e.message)}setTimeout(poll,1000)}
-async function act(id,path,body){busy=id;say('');render();try{S=await call(path,body)}catch(e){say(e.message)}busy=null;render();logs()}
+async function act(id,path,body,done){if(busy)return;busy=id;say('');if(!done||id==='del')render();try{S=await call(path,body);if(done)say(done,true)}catch(e){say(e.message)}busy=null;render();logs()}
 const ask={scoreboardstop:'Stop the scoreboard listener? The scoreboard overlay gets no more data.',scoreboardrestart:'Restart the scoreboard listener? The overlay has no data for a few seconds.',autostreamstop:'Stop auto stream? Running streams and recordings keep running and are no longer stopped automatically.'};
 document.addEventListener('click',ev=>{const b=ev.target.closest('button');if(!b)return;const d=b.dataset;
   if(d.log){openLog=openLog===d.log?null:d.log;$('logBox').hidden=!openLog;if(openLog){$('logName').textContent=NAMES[openLog];$('logs').textContent='…';logs(true)}}
+  else if(d.del!=null)del([S.streamdata.plan.past[d.del]]);
   else if(d.key!=null)keyDialog(S.streamdata.plan.games[d.key]);
   else if(d.a&&!busy&&(!ask[d.s+d.a]||confirm(ask[d.s+d.a])))act(d.s+d.a,`service/${d.s}/${d.a}`,{})});
-document.addEventListener('change',ev=>{const n=ev.target.dataset.boot;if(n&&!busy)act(n+'boot',`service/${n}/boot`,{enabled:ev.target.checked})});
-function keyDialog(g){edit=g;if(!g.ready)window.open(GAME+encodeURIComponent(g.game_id),'_blank','noopener');
+async function del(list){if(busy||!list.length)return;const f=S.streamdata.plan.file,g=list[0];if(!confirm(list.length===1?`Delete ${g.liga} ${g.title}, ${when(g.start)} and its stream key from ${f}?`:`Delete all ${list.length} past games and their stream keys from ${f}?`))return;
+  await act('del','plan/delete',{file:f,games:list.map(x=>({game_id:x.game_id,start:x.start}))},`${list.length} past game(s) deleted.`)}
+$('pastAll').onclick=()=>del(S.streamdata.plan.past);
+document.addEventListener('change',ev=>{const k=ev.target.dataset.set;if(k){const v=ev.target.value;ev.target.parentElement.parentElement.h=null;return act(k,'settings',{[k]:k==='plan_file'?v:Number(v)},'Setting saved.')}const n=ev.target.dataset.boot;if(n&&!busy)act(n+'boot',`service/${n}/boot`,{enabled:ev.target.checked})});
+function keyDialog(g){edit=g;planFile=S.streamdata.plan.file;if(!g.ready)window.open(GAME+encodeURIComponent(g.game_id),'_blank','noopener');
   $('kTitle').textContent=`${g.ready?'Replace':'Add'} stream key`;$('kSub').textContent=`${g.liga} ${g.title}, ${when(g.start)}`;$('kLink').href=GAME+encodeURIComponent(g.game_id);
   $('kKey').value='';$('kUrl').value=g.server||S.streamdata.plan.default_server||'';$('kErr').textContent='';$('kSave').textContent=g.ready?'Replace key':'Save key';$('dlg').showModal();$('kKey').focus()}
 $('kCancel').onclick=()=>$('dlg').close();$('logClose').onclick=()=>{openLog=null;$('logBox').hidden=true};
 $('dlg').addEventListener('close',()=>{$('kKey').value='';edit=null});
 $('kForm').addEventListener('submit',async ev=>{ev.preventDefault();$('kSave').disabled=true;$('kErr').textContent='';const g=edit;
-  try{S=await call('plan/key',{game_id:g.game_id,start:g.start,server:$('kUrl').value.trim(),key:$('kKey').value.trim(),replace:g.ready});$('dlg').close();render();say(`Stream key saved for ${g.liga} ${g.title}.`,true)}catch(e){$('kErr').textContent=e.message}
+  try{S=await call('plan/key',{file:planFile,game_id:g.game_id,start:g.start,server:$('kUrl').value.trim(),key:$('kKey').value.trim(),replace:g.ready});$('dlg').close();render();say(`Stream key saved for ${g.liga} ${g.title}.`,true)}catch(e){$('kErr').textContent=e.message}
   $('kSave').disabled=false});
 async function logs(first){if(!openLog)return;const p=$('logs');try{const end=first||p.scrollTop+p.clientHeight>=p.scrollHeight-20,t=(await call('log/'+openLog)).log;if(p.textContent!==t){p.textContent=t;if(end)p.scrollTop=p.scrollHeight}}catch(e){}}
 setInterval(()=>document.hidden||logs(),3000);poll();

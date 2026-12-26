@@ -86,11 +86,12 @@ class FakeHub:
         return tuple(s["key"] if s["state"] != "off" else None for s in self.st.values())
 
 
-def game(name, kickoff_min, duration=180, lead=25):
+def game(name, kickoff_min, duration=180, lead=25, record_lead=None):
     k = T0 + timedelta(minutes=kickoff_min)
     start = k - timedelta(minutes=lead)
-    return SimpleNamespace(plan_id=f"{name}|{start.isoformat()}", liga=name, short_title="x", game_id=name, game_start=k,
+    return SimpleNamespace(plan_id=f"{name}|{k.isoformat()}", liga=name, short_title="x", game_id=name, game_start=k,
                            start_time=start, stop_time=start + timedelta(minutes=duration),
+                           record_start_time=k - timedelta(minutes=lead if record_lead is None else record_lead),
                            stream_server="rtmps://srv/app", stream_key=f"KEY-{name}")
 
 
@@ -134,6 +135,30 @@ class Tests(unittest.TestCase):
         self.assertEqual(self.at(455, ps), ((None, "KEY-D"), None))
         self.assertEqual(self.at(575, ps), ((None, None), None))
         self.assertFalse([c for c in self.hub.calls if c.endswith(("/api/streamer/start", "/api/streamer/stop"))])
+
+    def test_separate_start_times(self):
+        a = game("A", 60, lead=5, record_lead=0)
+        self.assertEqual(self.at(54, [a]), ((None, None), None))
+        self.assertEqual(self.at(55, [a]), (("KEY-A", None), None))
+        self.assertEqual(self.at(59, [a]), (("KEY-A", None), None))
+        self.assertEqual(self.at(60, [a]), (("KEY-A", None), "rec1.mp4"))
+        self.assertEqual(self.at(235, [a]), ((None, None), None))
+        b = game("B", 460, lead=0, record_lead=10)
+        self.assertEqual(self.at(450, [b]), ((None, None), "rec2.mp4"))
+        self.assertEqual(self.at(460, [b]), (("KEY-B", None), "rec2.mp4"))
+
+    def test_early_recording_of_the_next_game_waits(self):
+        """Back to back, recording before the stream: not an overlap, the 2nd game is recorded once the 1st stops."""
+        ps = [game("A", 60, lead=0, record_lead=10), game("B", 240, lead=0, record_lead=10)]
+        self.at(50, ps); self.at(60, ps)
+        self.assertEqual(self.at(230, ps), (("KEY-A", None), "rec1.mp4"))
+        self.assertEqual(self.at(240, ps), (("KEY-B", None), "rec2.mp4"))
+
+    def test_lead_changed_while_running(self):
+        self.at(35, [game("A", 60)])
+        self.hub.calls.clear()
+        self.assertEqual(self.at(56, [game("A", 60, lead=5)]), (("KEY-A", None), "rec1.mp4"))
+        self.assertEqual(self.hub.calls, [])
 
     def test_running_stream_untouched_by_the_next(self):
         ps = [game("A", 60), game("B", 180)]

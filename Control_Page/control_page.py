@@ -12,19 +12,22 @@ import logging
 import os
 import re
 import subprocess
+import sys
 import threading
 import time
 import urllib.request
-from datetime import datetime
+from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import host_settings
 
 BIND = os.environ.get("CONTROL_BIND", "127.0.0.1")
 PORT = int(os.environ.get("CONTROL_PORT", "8082"))
 PREFIX = "/control"
 SCOREBOARD_URL = os.environ.get("CONTROL_SCOREBOARD", "http://127.0.0.1:8080")
 AUTOSTREAM_URL = os.environ.get("CONTROL_AUTOSTREAM", "http://127.0.0.1:8081")
-CSV_PATH = os.environ.get("CONTROL_CSV", "/mnt/One_Drive/01_GC_Streaming_Sharing/Stream_Planning.csv")
 BACKUP_DIR = Path(os.environ.get("CONTROL_BACKUPS", Path(__file__).resolve().parent / "plan_backups"))
 KEEP_BACKUPS = 30
 SYSTEMCTL = ["sudo", "-n", "/usr/bin/systemctl"]
@@ -41,7 +44,8 @@ BOOT = {
     "autostream": (["enable", "auto_stream.service"], ["disable", "auto_stream.service"]),
 }
 LOG_LINES = 200
-MAX_BODY = 4096
+MAX_BODY = 65536
+PAST_AFTER = timedelta(hours=3)   # a game counts as past this long after its start: no stream runs any more
 STATE_TTL_S = 1.0
 CSV_TTL_S = 30.0
 
@@ -84,18 +88,22 @@ def parse_row(row):
             "server": server, "ready": bool(server and key)}, key
 
 
+def is_past(start, now):
+    return datetime.fromisoformat(start) + PAST_AFTER < now
+
+
 def read_plan(path, now):
-    """Games from today on. The key itself never leaves this function."""
-    games, default = [], ""
+    """Coming and past games. The key itself never leaves this function."""
+    games, past, default = [], [], ""
     with open(path, encoding="utf-8-sig", newline="") as f:
         for row in csv.reader(f, delimiter=";"):
             r = parse_row(row)
             if r is None:
                 continue
             default = r[0]["server"] or default
-            if r[0]["start"][:10] >= now.date().isoformat():
-                games.append(r[0])
-    return {"games": sorted(games, key=lambda g: g["start"]), "default_server": default, "error": None}
+            (past if is_past(r[0]["start"], now) else games).append(r[0])
+    return {"games": sorted(games, key=lambda g: g["start"]),
+            "past": sorted(past, key=lambda g: g["start"], reverse=True), "default_server": default, "error": None}
 
 
 class Refused(Exception):
@@ -104,39 +112,13 @@ class Refused(Exception):
         self.code = code
 
 
-def save_key(path, game_id, start, server, key, replace=False):
-    """Set server and key of one game. Every other byte of the file stays as it is."""
-    if not re.fullmatch(r"rtmps?://[!-~]{1,290}", server) or re.search(r'[;"]', server):
-        raise Refused(400, "The server must start with rtmp:// or rtmps:// and may not contain spaces, ; or quotes")
-    if not re.fullmatch(r"[!-~]{4,300}", key) or re.search(r'[;"]', key):
-        raise Refused(400, "The key must have at least 4 characters and may not contain spaces, ; or quotes")
-    path = Path(path)
-    raw = path.read_bytes()
-    lines = raw.decode("utf-8").splitlines(keepends=True)
-    hits = []
-    for i, line in enumerate(lines):
-        row = line.lstrip("\ufeff").rstrip("\r\n").split(";")
-        r = parse_row(row)
-        if r and r[0]["game_id"] == game_id and r[0]["start"] == start:
-            hits.append((i, row, r[1]))
-    if len(hits) != 1:
-        raise Refused(409, "Game not found in the plan, it may have changed: reload the page" if not hits
-                      else "This game is in the plan more than once: edit the file by hand")
-    i, row, old = hits[0]
-    if '"' in lines[i] or len(row) > 7:
-        raise Refused(409, "This row has an unusual format: edit the file by hand")
-    if old and not replace:
-        raise Refused(409, "This game has a key by now: reload the page")
-    end = lines[i][len(lines[i].rstrip("\r\n")):]
-    bom = "\ufeff" if lines[i].startswith("\ufeff") else ""
-    lines[i] = bom + ";".join((row + ["", ""])[:5] + [server, key]) + end
-    new = "".join(lines).encode("utf-8")
-
+def write_plan(path, raw, new):
+    """Replace the plan, which was read as raw. A copy of raw is kept first."""
     BACKUP_DIR.mkdir(mode=0o700, exist_ok=True)
-    backup = BACKUP_DIR / f"Stream_Planning_{datetime.now():%Y%m%d-%H%M%S-%f}.csv"
+    backup = BACKUP_DIR / f"{path.stem}_{datetime.now():%Y%m%d-%H%M%S-%f}.csv"
     with open(os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as f:
         f.write(raw)
-    for f in sorted(BACKUP_DIR.glob("Stream_Planning_*.csv"))[:-KEEP_BACKUPS]:
+    for f in sorted(BACKUP_DIR.glob("*.csv"), key=lambda f: f.stat().st_mtime)[:-KEEP_BACKUPS]:
         f.unlink()
 
     tmp = path.with_name(path.name + ".tmp")
@@ -151,6 +133,60 @@ def save_key(path, game_id, start, server, key, replace=False):
         raise Refused(500, f"The plan does not contain what was written. Copy from before: {backup.name}")
 
 
+def plan_rows(raw):
+    """(line, row, parsed) for every line of the file; parsed is None for the header and broken rows."""
+    for line in raw.decode("utf-8").splitlines(keepends=True):
+        row = line.lstrip("\ufeff").rstrip("\r\n").split(";")
+        yield line, row, parse_row(row)
+
+
+def delete_games(path, games, now):
+    """Delete past games. Every other byte of the file stays as it is."""
+    path = Path(path)
+    raw = path.read_bytes()
+    want = set(games)
+    if not want or any(is_past(start, now) is False for _, start in want):
+        raise Refused(409, "Only past games can be deleted")
+    keep, found = [], set()
+    for line, _, r in plan_rows(raw):
+        k = r and (r[0]["game_id"], r[0]["start"])
+        if k in want:
+            found.add(k)
+        else:
+            keep.append(line)
+    if found != want:
+        raise Refused(409, "The plan has changed: look at the list again")
+    write_plan(path, raw, "".join(keep).encode("utf-8"))
+    return len(found)
+
+
+def save_key(path, game_id, start, server, key, replace=False):
+    """Set server and key of one game. Every other byte of the file stays as it is."""
+    if not re.fullmatch(r"rtmps?://[!-~]{1,290}", server) or re.search(r'[;"]', server):
+        raise Refused(400, "The server must start with rtmp:// or rtmps:// and may not contain spaces, ; or quotes")
+    if not re.fullmatch(r"[!-~]{4,300}", key) or re.search(r'[;"]', key):
+        raise Refused(400, "The key must have at least 4 characters and may not contain spaces, ; or quotes")
+    path = Path(path)
+    raw = path.read_bytes()
+    lines, hits = [], []
+    for i, (line, row, r) in enumerate(plan_rows(raw)):
+        lines.append(line)
+        if r and r[0]["game_id"] == game_id and r[0]["start"] == start:
+            hits.append((i, row, r[1]))
+    if len(hits) != 1:
+        raise Refused(409, "Game not found in the plan, it may have changed: reload the page" if not hits
+                      else "This game is in the plan more than once: edit the file by hand")
+    i, row, old = hits[0]
+    if '"' in lines[i] or len(row) > 7:
+        raise Refused(409, "This row has an unusual format: edit the file by hand")
+    if old and not replace:
+        raise Refused(409, "This game has a key by now: reload the page")
+    end = lines[i][len(lines[i].rstrip("\r\n")):]
+    bom = "\ufeff" if lines[i].startswith("\ufeff") else ""
+    lines[i] = bom + ";".join((row + ["", ""])[:5] + [server, key]) + end
+    write_plan(path, raw, "".join(lines).encode("utf-8"))
+
+
 class Collector:
     def __init__(self):
         self.lock = threading.Lock()
@@ -160,10 +196,16 @@ class Collector:
     def _plan(self):
         if time.monotonic() - self.csv_at >= CSV_TTL_S:
             self.csv_at = time.monotonic()
+            path = host_settings.plan_path()
             try:
-                self.plan = read_plan(CSV_PATH, datetime.now())
+                self.plan = read_plan(path, datetime.now())
             except (OSError, UnicodeDecodeError) as e:
-                self.plan = {"games": [], "error": f"Plan not readable: {e}"}
+                self.plan = {"games": [], "past": [], "error": f"Plan not readable: {e}"}
+            try:
+                self.plan["files"] = host_settings.plan_files()
+            except OSError:
+                self.plan["files"] = []
+            self.plan["file"] = path.name
         return self.plan
 
     def _service(self, name):
@@ -191,7 +233,7 @@ class Collector:
             sd["last"] = {"added": int(m[-1][0]), "existing": int(m[-1][1])} if m else None
             sd["plan"] = self._plan()
             self.state = {"now": datetime.now().isoformat(timespec="seconds"),
-                          "scoreboard": sb, "streamdata": sd, "autostream": au}
+                          "settings": host_settings.load(), "scoreboard": sb, "streamdata": sd, "autostream": au}
             self.at = time.monotonic()
             return self.state
 
@@ -251,6 +293,10 @@ class Handler(BaseHTTPRequestHandler):
             with action_lock:
                 if p == ["api", "plan", "key"]:
                     self._save_key(body, who)
+                elif p == ["api", "plan", "delete"]:
+                    self._delete(body, who)
+                elif p == ["api", "settings"]:
+                    self._settings(body, who)
                 elif len(p) == 4 and p[:2] == ["api", "service"] and p[2] in SERVICES:
                     self._service(p[2], p[3], body, who)
                 else:
@@ -284,14 +330,46 @@ class Handler(BaseHTTPRequestHandler):
             log.error("%s failed: %s", " ".join(args), err)
             raise Refused(502, f"{' '.join(args)} failed: {err or code}")
 
+    def _settings(self, body, who):
+        if not body or not all(host_settings.valid(k, v) for k, v in body.items()):
+            raise Refused(400, "unknown setting or value")
+        if "plan_file" in body and not host_settings.is_plan(host_settings.PLAN_DIR / body["plan_file"]):
+            raise Refused(409, "This file is missing or does not have the columns of a stream plan")
+        try:
+            host_settings.save(**body)
+        except OSError as e:
+            raise Refused(502, f"Settings not saved: {e}")
+        log.info("settings %s (from %s)", body, who)
+
+    def _plan_to_write(self, body):
+        if show(SERVICES["streamdata"][0], "ActiveState").get("ActiveState") == "activating":
+            raise Refused(409, "The stream key generator is writing the plan right now: try again in a few seconds")
+        path = host_settings.plan_path()
+        if body.get("file") != path.name:
+            raise Refused(409, "Another plan file was selected meanwhile: look at the list again")
+        return path
+
+    def _delete(self, body, who):
+        games = body.get("games")
+        try:
+            games = [(g["game_id"], datetime.fromisoformat(g["start"]).isoformat()) for g in games]
+        except (TypeError, KeyError, ValueError):
+            raise Refused(400, "games: a list of game_id and start is needed")
+        path = self._plan_to_write(body)
+        try:
+            n = delete_games(path, games, datetime.now())
+        except (OSError, UnicodeDecodeError) as e:
+            log.error("plan not written: %s", e)
+            raise Refused(502, f"Plan not written, is it open in Excel? ({e})")
+        log.info("%d past game(s) deleted from %s (from %s)", n, path.name, who)
+
     def _save_key(self, body, who):
         v = [body.get(k) for k in ("game_id", "start", "server", "key")]
         if not all(isinstance(x, str) for x in v):
             raise Refused(400, "game_id, start, server and key are needed")
-        if show(SERVICES["streamdata"][0], "ActiveState").get("ActiveState") == "activating":
-            raise Refused(409, "The stream key generator is writing the plan right now: try again in a few seconds")
+        path = self._plan_to_write(body)
         try:
-            save_key(CSV_PATH, *v, replace=body.get("replace") is True)
+            save_key(path, *v, replace=body.get("replace") is True)
         except (OSError, UnicodeDecodeError) as e:
             log.error("plan not written: %s", e)
             raise Refused(502, f"Plan not written, is it open in Excel? ({e})")

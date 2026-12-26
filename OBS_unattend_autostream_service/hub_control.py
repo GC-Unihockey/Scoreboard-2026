@@ -257,7 +257,7 @@ class HubController:
     def _start_record(self, g: Dict[str, Any]) -> None:
         owner = self._owner()
         if owner is not None:
-            if owner["stop"] > g["start"]:
+            if owner["stop"] > g["start"]:   # the streams overlap
                 log.info("%s: overlaps %s, which is being recorded -> not recorded", g["name"], owner["name"])
                 g["record"] = "skipped"
             return
@@ -292,10 +292,10 @@ class HubController:
                 g["ended"] = True
                 self._stop(g, "game is FINISHED")
 
-        for p in sorted((p for p in plans if p.start_time <= now < p.stop_time), key=lambda p: p.start_time):
+        for p in sorted((p for p in plans if min(p.start_time, p.record_start_time) <= now < p.stop_time), key=lambda p: p.start_time):
             g = self.games.get(p.plan_id)
-            want_stream = stream_auto and (g is None or g["stream"] is None)
-            want_record = record_auto and (g is None or g["record"] is None)
+            want_stream = stream_auto and now >= p.start_time and (g is None or g["stream"] is None)
+            want_record = record_auto and now >= p.record_start_time and (g is None or g["record"] is None)
             if not (want_stream or want_record) or (g and g["ended"]):
                 continue
             if g is None:

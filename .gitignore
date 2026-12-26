@@ -35,3 +35,7 @@ auto_stream_state.tmp
 
 # Copies of the stream plan (contain stream keys)
 Control_Page/plan_backups/
+
+# Settings made on the control page
+host_settings.json
+host_settings.tmp
