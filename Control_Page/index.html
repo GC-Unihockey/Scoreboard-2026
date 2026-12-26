@@ -53,7 +53,7 @@ a{color:#7db2ff}
 .kv{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 16px;font-size:13px;margin:0}.kv dt{color:var(--muted)}.kv dd{margin:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .wrap{background:var(--panel);border-radius:8px;overflow-x:auto}
 table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:8px 12px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
-th{color:var(--muted);font-weight:500;font-size:12px}tr:last-child td{border-bottom:0}td:last-child,th:last-child{text-align:right}.wrap.left :is(td,th):last-child{text-align:left}
+th{color:var(--muted);font-weight:500;font-size:12px}tr:last-child td{border-bottom:0}tr.haskey td:nth-child(-n+3){color:var(--ok)}td:last-child,th:last-child{text-align:right}.wrap.left :is(td,th):last-child{text-align:left}
 .two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:12px;align-items:start}
 @media(max-width:900px){.sb,.two{grid-template-columns:minmax(0,1fr)}.clock{margin-left:0}main{padding:12px 12px 40px}.top{padding:10px 12px}th,td{padding:8px}.btn{min-height:40px}}
 dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:18px 20px;width:min(520px,calc(100vw - 24px))}
@@ -131,7 +131,7 @@ function board(s){
 }
 function plan(p){
   if(p.error)return `<div class="panel">${esc(p.error)}</div>`;if(!p.games.length)return '<div class="panel muted">No games planned.</div>';
-  return `<div class="wrap"><table><thead><tr><th>Date</th><th>League</th><th>Game</th><th>Game ID</th><th>Stream key</th></tr></thead><tbody>${p.games.map((g,i)=>`<tr><td>${when(g.start)}</td><td>${esc(g.liga)}</td><td>${esc(g.title)}</td><td><a href="${GAME}${encodeURIComponent(g.game_id)}" target="_blank" rel="noopener">${esc(g.game_id)}</a></td><td><button class="btn sm ${g.ready?'':'need'}" data-k="key${esc(g.game_id)}" data-key="${i}">${g.ready?'Key set':'No key'}</button></td></tr>`).join('')}</tbody></table></div>`;
+  return `<div class="wrap"><table><thead><tr><th>Date</th><th>League</th><th>Game</th><th>Game ID</th><th>Stream key</th></tr></thead><tbody>${p.games.map((g,i)=>`<tr${g.ready?' class="haskey"':''}><td>${when(g.start)}</td><td>${esc(g.liga)}</td><td>${esc(g.title)}</td><td><a href="${GAME}${encodeURIComponent(g.game_id)}" target="_blank" rel="noopener">${esc(g.game_id)}</a></td><td><button class="btn sm ${g.ready?'':'need'}" data-k="key${esc(g.game_id)}" data-key="${i}">${g.ready?'Key set':'No key'}</button></td></tr>`).join('')}</tbody></table></div>`;
 }
 function past(p){return `<div class="wrap"><table><thead><tr><th>Date</th><th>League</th><th>Game</th><th>Game ID</th><th>Entry</th></tr></thead><tbody>${p.past.map((g,i)=>`<tr><td>${when(g.start)}</td><td>${esc(g.liga)}</td><td>${esc(g.title)}</td><td>${esc(g.game_id)}</td><td><button class="btn sm" data-k="del${esc(g.game_id)}" data-del="${i}">Delete</button></td></tr>`).join('')}</tbody></table></div>`}
 const opts=(list,cur)=>list.map(([v,t])=>`<option value="${esc(v)}" ${v===cur?'selected':''}>${esc(t)}</option>`).join('');
