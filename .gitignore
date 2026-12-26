@@ -32,3 +32,6 @@ Thumbs.db
 # Auto stream state (written at runtime)
 auto_stream_state.json
 auto_stream_state.tmp
+
+# Copies of the stream plan (contain stream keys)
+Control_Page/plan_backups/
