@@ -48,7 +48,7 @@ class FakeHub:
             do_GET = do_POST = do_PATCH = _do
 
         self.srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
-        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        threading.Thread(target=self.srv.serve_forever, args=(0.02,), daemon=True).start()
         self.url = f"http://127.0.0.1:{self.srv.server_port}"
 
     def close(self):

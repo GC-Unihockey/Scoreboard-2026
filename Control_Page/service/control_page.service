@@ -1,0 +1,16 @@
+[Unit]
+Description=Script Host control page
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=administrator
+Group=administrator
+WorkingDirectory=/opt/scoreboard/Control_Page
+ExecStart=/usr/bin/python3 /opt/scoreboard/Control_Page/control_page.py
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

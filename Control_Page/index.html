@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Script Host</title>
+<style>
+:root{--bg:#f3f4f6;--card:#fff;--line:#d9dce1;--text:#16191d;--dim:#5d6570;--ok:#137a3b;--okbg:#dcf3e3;--bad:#b3201c;--badbg:#fbe1e0;--warn:#8a5a00;--warnbg:#fcefcf;--off:#e6e8ec;--accent:#1d5fc4}
+@media(prefers-color-scheme:dark){:root{--bg:#121417;--card:#1c1f24;--line:#33383f;--text:#e9ebee;--dim:#a0a8b3;--ok:#7ddc9f;--okbg:#173a25;--bad:#ff9d97;--badbg:#4a1d1b;--warn:#f3c869;--warnbg:#44350f;--off:#2c3037;--accent:#8ab6ff}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 system-ui,sans-serif}
+main{max-width:1280px;margin:0 auto;padding:16px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:16px;align-items:start}
+header{max-width:1280px;margin:0 auto;padding:16px 16px 0;display:flex;gap:12px;align-items:baseline;flex-wrap:wrap}
+h1{font-size:1.35rem;margin:0}h2{font-size:1.1rem;margin:0}h3{font-size:.85rem;margin:16px 0 4px;color:var(--dim);font-weight:600}
+section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;min-width:0}
+.top{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.dim{color:var(--dim);font-size:.9rem}
+.b{display:inline-block;padding:2px 9px;border-radius:99px;font-size:.82rem;font-weight:600;background:var(--off);color:var(--dim);white-space:nowrap}
+.b.ok{background:var(--okbg);color:var(--ok)}.b.bad{background:var(--badbg);color:var(--bad)}.b.warn{background:var(--warnbg);color:var(--warn)}
+.btns{display:flex;gap:8px;margin:12px 0;flex-wrap:wrap}
+button{font:inherit;min-height:44px;padding:8px 16px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--text);cursor:pointer}
+button.go{background:var(--accent);border-color:var(--accent);color:var(--card);font-weight:600}
+button:disabled{opacity:.45;cursor:default}
+button:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+a{color:var(--accent)}
+.score{display:grid;grid-template-columns:1fr auto 1fr;gap:12px;align-items:center;text-align:center;margin:8px 0}
+.score b{display:block;font-size:2.4rem;line-height:1.1;font-variant-numeric:tabular-nums}
+.score .clock{font-size:1.6rem;font-weight:600;font-variant-numeric:tabular-nums}
+ul{list-style:none;margin:0;padding:0}li{display:flex;justify-content:space-between;gap:10px;padding:7px 0;border-top:1px solid var(--line)}li:first-child{border:0}
+li>span:first-child{min-width:0;overflow-wrap:anywhere}
+pre{margin:8px 0 0;max-height:320px;overflow:auto;font-size:.76rem;background:var(--bg);padding:10px;border-radius:8px}
+summary{cursor:pointer;padding:8px 0;color:var(--dim)}
+#msg{max-width:1280px;margin:12px auto 0;padding:0 16px}#msg div{padding:10px 14px;border-radius:8px;background:var(--badbg);color:var(--bad)}
+</style>
+</head>
+<body>
+<header><h1>Script Host</h1><span class="dim" id="now">loading…</span></header>
+<div id="msg" role="alert"></div>
+<main>
+<section><div class="top"><h2>Scoreboard listener</h2><span id="sb-b"></span></div><div class="dim" id="sb-t"></div>
+<div class="btns" data-s="scoreboard"></div><div id="sb"></div><details data-l="scoreboard"><summary>Log</summary><pre></pre></details></section>
+<section><div class="top"><h2>Stream key generator</h2><span id="sd-b"></span></div><div class="dim" id="sd-t"></div>
+<div class="btns" data-s="streamdata"></div><div id="sd"></div><details data-l="streamdata"><summary>Log</summary><pre></pre></details></section>
+<section><div class="top"><h2>Auto stream</h2><span id="au-b"></span></div><div class="dim" id="au-t"></div>
+<div class="btns" data-s="autostream"></div><div id="au"></div><details data-l="autostream"><summary>Log</summary><pre></pre></details></section>
+</main>
+<script>
+const $=id=>document.getElementById(id), esc=v=>String(v??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const badge=(t,c='')=>`<span class="b ${c}">${esc(t)}</span>`, li=(a,b)=>`<li><span>${a}</span><span>${b}</span></li>`;
+const base=location.pathname.replace(/[^/]*$/,'');
+let S=null,busy=null;
+const when=iso=>new Date(iso).toLocaleString('de-CH',{weekday:'short',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
+const stamp=t=>{const m=/(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d)/.exec(t||'');return m?when(m[1]+'T'+m[2]):null};
+const conn=v=>v==null?badge('not checked yet'):v?badge('OK','ok'):badge('not reachable','bad');
+function set(id,html){const e=$(id);if(e.h!==html){e.h=html;e.innerHTML=html}}
+function state(s){return s.active==='active'?badge('running','ok'):s.active==='failed'?badge('failed','bad'):/ing$/.test(s.active)?badge(s.active,'warn'):badge('stopped')}
+function buttons(name,s){
+  const up=s.active==='active'||s.active==='activating', d=busy?'disabled':'';
+  const b=name==='streamdata'?[['start','Run now','go']]:up?[['restart','Restart',''],['stop','Stop','']]:[['start','Start','go']];
+  const e=document.querySelector(`[data-s=${name}]`), h=b.map(([a,t,c])=>`<button class="${c}" data-a="${a}" ${d}>${busy===name+a?'Please wait…':t}</button>`).join('');
+  if(e.h!==h){e.h=h;e.innerHTML=h}
+}
+function render(){
+  const {scoreboard:sb,streamdata:sd,autostream:au}=S;
+  $('now').textContent=when(S.now);
+  set('sb-b',state(sb));buttons('scoreboard',sb);
+  set('sb-t',sb.active==='active'?'since '+esc(stamp(sb.since)):'');
+  const g=sb.score;
+  set('sb',!g?(sb.active==='active'?'<p class="dim">No answer from the scoreboard page yet.</p>':''):
+   `<div class="score"><div>${esc(g.home.name||'Home')}<b>${esc(g.home.score)}</b></div><div><div class="clock">${esc(g.clock||'--:--')}</div>${badge(g.clock_running?'clock running':'clock stopped',g.clock_running?'ok':'')}<div class="dim">Period ${esc(g.period_display||'–')}</div></div><div>${esc(g.away.name||'Away')}<b>${esc(g.away.score)}</b></div></div>
+   ${g.clock?'':'<p class="dim">No clock received from the scoreboard since the service started.</p>'}
+   <ul>${li('Receivers (UDP push)',(sb.subscribers||[]).map(x=>esc(x.host)).join('<br>')||'none')}</ul>
+   <p><a href="http://${location.hostname}:8080/" target="_blank" rel="noopener">Full scoreboard page</a></p>`);
+  const run=/ing$/.test(sd.active), bad=sd.active==='failed'||(sd.result&&sd.result!=='success');
+  set('sd-b',run?badge('running','ok'):bad?badge('last run failed','bad'):badge('last run OK','ok'));buttons('streamdata',sd);
+  set('sd-t',`Last run ${esc(stamp(sd.ended)||'–')}${sd.last?`, ${sd.last.added} added`:''}<br>Next run ${esc(stamp(sd.next)||'not planned')}`);
+  const P=sd.plan, miss=P.games.filter(x=>!x.ready).length;
+  set('sd',P.error?`<p>${badge(P.error,'bad')}</p>`:`<h3>${P.games.length} games planned, ${miss} without server or key</h3><ul>${P.games.slice(0,8).map(x=>li(`${esc(x.liga)} ${esc(x.title)}<br><span class="dim">${when(x.start)}</span>`,x.ready?badge('key set','ok'):badge('no key','warn'))).join('')||'<li class="dim">none</li>'}</ul>${P.games.length>8?`<p class="dim">and ${P.games.length-8} more</p>`:''}`);
+  set('au-b',state(au));buttons('autostream',au);
+  set('au-t',(au.active==='active'?'since '+esc(stamp(au.since)):'')+(au.on_boot?'':(au.active==='active'?', ':'')+'does not start on boot'));
+  const a=au.status;
+  set('au',!a?(au.active==='active'?'<p class="dim">No status from the service yet.</p>':'<p class="dim">Games are not started or stopped while this is off.</p>'):
+   `<ul>${li('Mode',badge(a.auto_mode==='NONE'?'off (Companion)':a.auto_mode,a.auto_mode==='NONE'?'warn':'ok'))}${li('Video-Processing-Hub',conn(a.hub_connected))}${li('Companion',conn(a.companion_connected))}${li('unihockey.live',conn(a.api_connected))}
+   ${[1,2].map(n=>{const e=(a.engines||{})[n]||{};return li(`Engine ${n}${e.error?`<br><span class="dim">${esc(e.error)}</span>`:''}`,e.state==='live'?badge('live '+(e.kbps||'')+(e.kbps?' kbit/s':''),'ok'):e.state==='connecting'?badge('connecting','warn'):badge(e.state||'–'))}).join('')}
+   ${li('Switcher recording'+(a.record_file?`<br><span class="dim">${esc(a.record_file)}</span>`:''),a.is_recording?badge('recording','ok'):badge('off'))}</ul>
+   <h3>Games handled</h3><ul>${(a.games||[]).map(x=>li(`${esc(x.name)}<br><span class="dim">${esc(x.start)} – ${esc((x.stop||'').slice(11))}</span>`,(x.engine?`Engine ${esc(x.engine)}<br>`:'')+badge('stream '+(x.stream||'waiting'),x.stream==='on'?'ok':'')+'<br>'+badge(x.record==='skipped'?'not recorded (overlap)':'recording '+(x.record||'waiting'),x.record==='on'?'ok':''))).join('')||'<li class="dim">none today</li>'}</ul>
+   <h3>Next games</h3><ul>${(a.upcoming_plans||[]).slice(0,4).map(x=>li(`${esc(x.liga)} ${esc(x.short_title)}`,`<span class="dim">stream starts ${esc(x.start_time.slice(0,16))}</span>`)).join('')||'<li class="dim">none</li>'}</ul>`);
+}
+function error(t){$('msg').innerHTML=t?`<div>${esc(t)}</div>`:''}
+async function call(path,opt){const r=await fetch(base+'api/'+path,{cache:'no-store',...opt});const j=await r.json().catch(()=>({}));if(!r.ok)throw Error(j.error||'HTTP '+r.status);return j}
+async function poll(){if(!busy&&!document.hidden)try{const s=await call('state');if(!busy){S=s;render();if($('msg').dataset.k==='net'){error('');$('msg').dataset.k=''}}}catch(e){error('Control page not reachable: '+e.message);$('msg').dataset.k='net'}setTimeout(poll,2000)}
+const ask={scoreboardstop:'Stop the scoreboard listener? The scoreboard overlay gets no more data.',scoreboardrestart:'Restart the scoreboard listener? The overlay has no data for a few seconds.',autostreamstop:'Stop auto stream? Running streams and recordings keep running and are no longer stopped automatically.'};
+document.addEventListener('click',async ev=>{const b=ev.target.closest('button[data-a]');if(!b||busy)return;
+  const n=b.parentElement.dataset.s,a=b.dataset.a;if(ask[n+a]&&!confirm(ask[n+a]))return;
+  busy=n+a;error('');render();
+  try{S=await call(`service/${n}/${a}`,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})}catch(e){error(e.message);$('msg').dataset.k=''}
+  busy=null;render();logs()});
+async function logs(){for(const d of document.querySelectorAll('details[open]')){const p=d.querySelector('pre');try{const end=p.scrollTop+p.clientHeight>=p.scrollHeight-20;p.textContent=(await call('log/'+d.dataset.l)).log;if(end)p.scrollTop=p.scrollHeight}catch(e){}}}
+document.querySelectorAll('details').forEach(d=>d.addEventListener('toggle',()=>d.open&&logs()));setInterval(()=>document.hidden||logs(),5000);
+poll();
+</script>
+</body>
+</html>

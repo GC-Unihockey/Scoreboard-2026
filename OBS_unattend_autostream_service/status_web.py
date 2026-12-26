@@ -7,6 +7,7 @@ as HTML and serves it over HTTP; it has no knowledge of hub/Companion/CSV
 internals.
 """
 import html
+import json
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import Any, Dict, List, Optional
 
@@ -223,10 +224,27 @@ def render_page(s: Dict[str, Any]) -> bytes:
 """.encode("utf-8")
 
 
+def state_json(s: Dict[str, Any]) -> bytes:
+    """The snapshot for the control page, without the stream keys."""
+    plans = [{k: v for k, v in p.items() if k != "stream_key"} for p in s.get("upcoming_plans", [])]
+    return json.dumps({**s, "upcoming_plans": plans}, ensure_ascii=False, default=str).encode("utf-8")
+
+
 class _Handler(BaseHTTPRequestHandler):
     store: Optional[StatusStore] = None
 
+    def log_message(self, *args):   # the control page polls: do not fill the journal
+        pass
+
     def do_GET(self):
+        if self.path == "/state.json":
+            body = state_json(self.store.get() if self.store else {})
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if self.path not in ("/", "/index.html"):
             self.send_response(404)
             self.send_header("Content-Type", "text/plain; charset=utf-8")
