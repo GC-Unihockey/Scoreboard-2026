@@ -8,7 +8,7 @@ Type=simple
 User=administrator
 Group=administrator
 WorkingDirectory=/opt/scoreboard/Control_Page
-# reachable in the network on http://192.168.10.210:8082/control/
+# http://192.168.10.210/control/ (passed on by the LED wall page) and directly on :8082/control/
 Environment=CONTROL_BIND=0.0.0.0
 ExecStart=/usr/bin/python3 /opt/scoreboard/Control_Page/control_page.py
 Restart=always

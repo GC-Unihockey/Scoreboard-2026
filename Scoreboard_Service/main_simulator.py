@@ -54,7 +54,7 @@ if ENABLE_NDI:
         print("[NDI] Started:", NDI_SOURCE_NAME)
     except Exception as e:
         print(f"[NDI] Failed to start: {e}")
-print("[Simulator] Running. Open http://localhost:8080")
+print("[Simulator] Running. Open http://localhost:8080/state")
 
 for chunk in generate_stream():
     buffer.extend(chunk)

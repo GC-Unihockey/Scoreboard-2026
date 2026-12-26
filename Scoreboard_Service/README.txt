@@ -1,9 +1,9 @@
-Scoreboard decoder (Saturn/Vega) - hardened framing/CRC, vMix-main outputs, HTML scoreboard, and simulator for testing.
+Scoreboard decoder (Saturn/Vega) - hardened framing/CRC, vMix-main outputs, and simulator for testing.
 
 Quick start (no serial hardware):
   1) pip install pyserial
   2) python main_simulator.py
-  3) Open: http://localhost:8080
+  3) Open: http://localhost:8080/state
 
 Live (real serial):
   1) Edit main_live.py (SERIAL_PORT/BAUD if needed)
@@ -17,8 +17,8 @@ vMix:
     vmix_main_pause_UID = db3c2bbe-4ecf-4630-8987-16a3756ce48a
   using fields: TxtTop.Text, TxtBottom.Text, TxtMain.Text
 
-HTML:
-- Served at http://localhost:8080
+Data:
+- The page is Control_Page (http://192.168.10.210/control/)
 - JSON state at http://localhost:8080/state
 
 

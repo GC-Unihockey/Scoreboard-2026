@@ -1,6 +1,5 @@
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
-from pathlib import Path
 
 MAX_POST_BYTES = 4096
 POST_READ_TIMEOUT_S = 2.0   # applies to POST requests only; see _read_json_body
@@ -8,7 +7,6 @@ POST_READ_TIMEOUT_S = 2.0   # applies to POST requests only; see _read_json_body
 class WebHandler(BaseHTTPRequestHandler):
     state = None
     publisher = None   # UdpPublisher or None (UDP push disabled)
-    web_root = Path(__file__).resolve().parent
 
     def _send_bytes(self, content: bytes, content_type: str, code: int = 200):
         self.send_response(code)
@@ -22,14 +20,7 @@ class WebHandler(BaseHTTPRequestHandler):
                          "application/json; charset=utf-8", code)
 
     def do_GET(self):
-        if self.path in ("/", "/index.html"):
-            p = self.web_root / "index.html"
-            return self._send_bytes(p.read_bytes(), "text/html; charset=utf-8")
-
-        if self.path == "/app.js":
-            p = self.web_root / "app.js"
-            return self._send_bytes(p.read_bytes(), "application/javascript; charset=utf-8")
-
+        # data only: the page is Control_Page, http://192.168.10.210/control/
         if self.path == "/state":
             payload = json.dumps(self.state.as_dict(), ensure_ascii=False).encode("utf-8")
             return self._send_bytes(payload, "application/json; charset=utf-8")
