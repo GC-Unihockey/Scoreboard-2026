@@ -135,7 +135,7 @@ function plan(p){
 }
 function past(p){return `<div class="wrap"><table><thead><tr><th>Date</th><th>League</th><th>Game</th><th>Game ID</th><th>Entry</th></tr></thead><tbody>${p.past.map((g,i)=>`<tr><td>${when(g.start)}</td><td>${esc(g.liga)}</td><td>${esc(g.title)}</td><td>${esc(g.game_id)}</td><td><button class="btn sm" data-k="del${esc(g.game_id)}" data-del="${i}">Delete</button></td></tr>`).join('')}</tbody></table></div>`}
 const opts=(list,cur)=>list.map(([v,t])=>`<option value="${esc(v)}" ${v===cur?'selected':''}>${esc(t)}</option>`).join('');
-const LEAD=[[0,'just in time'],[5,'5 minutes before'],[10,'10 minutes before'],[25,'25 minutes before']];
+const LEAD=[[0,'just in time'],[5,'5 minutes before'],[10,'10 minutes before'],[15,'15 minutes before']];
 function leadBar(c){return `<label>Stream starts <select data-k="sl" data-set="stream_lead_min">${opts(LEAD,c.stream_lead_min)}</select></label><label>Recording starts <select data-k="rl" data-set="record_lead_min">${opts(LEAD,c.record_lead_min)}</select></label><span class="muted">relative to the game start; both stop 180 minutes after the stream start or when the game is finished</span>`}
 function fileBar(p){const f=p.files.includes(p.file)?p.files:[p.file,...p.files];return `<label>Plan file <select data-k="pf" data-set="plan_file">${opts(f.map(x=>[x,x]),p.file)}</select></label><span class="muted">used by the generator, auto stream and this page</span>`}
 function auto(s){

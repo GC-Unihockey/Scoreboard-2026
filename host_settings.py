@@ -12,10 +12,10 @@ SETTINGS_FILE = Path(__file__).resolve().parent / "host_settings.json"
 PLAN_DIR = Path("/mnt/One_Drive/01_GC_Streaming_Sharing")
 DEFAULTS = {
     "plan_file": "Stream_Planning.csv",   # file name inside PLAN_DIR
-    "stream_lead_min": 25,                # stream starts this long before the game
-    "record_lead_min": 25,                # recording starts this long before the game
+    "stream_lead_min": 15,                # stream starts this long before the game
+    "record_lead_min": 15,                # recording starts this long before the game
 }
-LEADS = (0, 5, 10, 25)
+LEADS = (0, 5, 10, 15)
 
 
 def valid(name, value):

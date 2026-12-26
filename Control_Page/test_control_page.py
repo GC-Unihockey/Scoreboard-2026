@@ -184,8 +184,8 @@ class Tests(unittest.TestCase):
 
     def test_start_settings(self):
         code, s = self.post("settings", {"stream_lead_min": 5})
-        self.assertEqual((code, s["settings"]["stream_lead_min"], s["settings"]["record_lead_min"]), (200, 5, 25))
-        for bad in ({"stream_lead_min": 7}, {"stream_lead_min": "5"}, {"stream_lead_min": True}, {"other": 1}, {}):
+        self.assertEqual((code, s["settings"]["stream_lead_min"], s["settings"]["record_lead_min"]), (200, 5, 15))
+        for bad in ({"stream_lead_min": 7}, {"stream_lead_min": 25}, {"stream_lead_min": "5"}, {"stream_lead_min": True}, {"other": 1}, {}):
             self.assertEqual(self.post("settings", bad)[0], 400, bad)
         hs.SETTINGS_FILE.write_text("broken")
         self.assertEqual(hs.load(), hs.DEFAULTS)
