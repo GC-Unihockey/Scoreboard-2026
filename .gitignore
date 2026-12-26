@@ -28,3 +28,7 @@ Thumbs.db
 
 # Logs
 *.log
+
+# Auto stream state (written at runtime)
+auto_stream_state.json
+auto_stream_state.tmp

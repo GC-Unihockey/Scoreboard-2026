@@ -3,7 +3,7 @@
 
 auto_stream.py builds a plain dict snapshot once per main loop tick and
 hands it to StatusStore.update(). This module only renders that snapshot
-as HTML and serves it over HTTP; it has no knowledge of OBS/Companion/CSV
+as HTML and serves it over HTTP; it has no knowledge of hub/Companion/CSV
 internals.
 """
 import html
@@ -70,6 +70,24 @@ def _dict_rows(d: Dict[str, Any], key_label: str, value_label: str) -> str:
     return "\n".join(rows)
 
 
+def _engine_rows(engines: Dict[int, Dict[str, Any]]) -> str:
+    if not engines:
+        return '<tr><td colspan="5" class="muted">streamer not running or hub not reachable</td></tr>'
+    return "\n".join(
+        f"<tr><td>{_esc(n)}</td><td>{_esc(e.get('state'))}</td><td>{_esc(e.get('kbps'))}</td>"
+        f"<td>{_esc(e.get('reconnects'))}</td><td>{_esc(e.get('error'))}</td></tr>"
+        for n, e in sorted(engines.items()))
+
+
+def _game_rows(games: List[Dict[str, Any]]) -> str:
+    if not games:
+        return '<tr><td colspan="7" class="muted">none</td></tr>'
+    return "\n".join(
+        "<tr>" + "".join(f"<td>{_esc(g.get(k))}</td>"
+                         for k in ("name", "start", "stop", "engine", "stream", "record", "file")) + "</tr>"
+        for g in games)
+
+
 _CSS = """
 body { font-family: system-ui, -apple-system, sans-serif; margin: 2rem; color: #1a1a1a; background: #fafafa; }
 h1 { margin-bottom: 0.2rem; }
@@ -109,13 +127,13 @@ def render_page(s: Dict[str, Any]) -> bytes:
 <h2>Connections</h2>
 <div class="grid">
   <div class="card">
-    <h3>OBS</h3>
+    <h3>Video-Processing-Hub</h3>
     <dl>
-      <dt>Connection</dt><dd>{_badge(s.get('obs_connected'))}</dd>
-      <dt>Host</dt><dd>{_esc(s.get('obs_host'))}:{_esc(s.get('obs_port'))}</dd>
-      <dt>Scene</dt><dd>{_esc(s.get('obs_scene'))}</dd>
-      <dt>Streaming</dt><dd>{_onoff(s.get('is_streaming'))}</dd>
-      <dt>Recording</dt><dd>{_onoff(s.get('is_recording'))}</dd>
+      <dt>Connection</dt><dd>{_badge(s.get('hub_connected'))}</dd>
+      <dt>Address</dt><dd>{_esc(s.get('hub_url'))}</dd>
+      <dt>Last error</dt><dd>{_esc(s.get('hub_err'))}</dd>
+      <dt>Switcher recording</dt><dd>{_onoff(s.get('is_recording'))}</dd>
+      <dt>File</dt><dd class="key">{_esc(s.get('record_file'))}</dd>
     </dl>
   </div>
   <div class="card">
@@ -138,18 +156,17 @@ def render_page(s: Dict[str, Any]) -> bytes:
   </div>
 </div>
 
-<h2>Active window</h2>
-<div class="grid">
-  <div class="card">
-    <h3>Active (schedule window)</h3>
-    {_active_plan_card(s.get('active_plan'))}
-  </div>
-  <div class="card">
-    <h3>Controlled (OBS is following)</h3>
-    {_active_plan_card(s.get('controlled_plan'))}
-    <dt>Early-stopped game</dt><dd>{_esc(s.get('early_stop_done_for_game_id'))}</dd>
-  </div>
-</div>
+<h2>Engines</h2>
+<table>
+  <tr><th>Engine</th><th>State</th><th>kbit/s</th><th>Reconnects</th><th>Error</th></tr>
+  {_engine_rows(s.get('engines', {}))}
+</table>
+
+<h2>Games handled</h2>
+<table>
+  <tr><th>Game</th><th>Start</th><th>Stop</th><th>Engine</th><th>Stream</th><th>Recording</th><th>File</th></tr>
+  {_game_rows(s.get('games', []))}
+</table>
 
 <h2>Upcoming games</h2>
 <table>
@@ -173,24 +190,11 @@ def render_page(s: Dict[str, Any]) -> bytes:
   <tr><th>Game ID</th><th>Last known status</th></tr>
   {_dict_rows(s.get('game_status_cache', {}), 'Game ID', 'Status')}
 </table>
-<div class="meta">Last checked: {_esc(s.get('last_game_status_check'))}</div>
 
 <h2>Companion sync</h2>
 <div class="card">
   <dt>Game_List_Today (last sent)</dt>
   <dd><pre>{_esc(s.get('game_list_today')) or '(empty)'}</pre></dd>
-</div>
-
-<h2>Start attempts</h2>
-<div class="grid">
-  <div class="card">
-    <h3>Stream (max {_esc(config.get('max_start_attempts', s.get('max_start_attempts')))} per plan)</h3>
-    <table><tr><th>Plan ID</th><th>Attempts</th></tr>{_dict_rows(s.get('stream_start_attempts', {}), 'Plan', 'Attempts')}</table>
-  </div>
-  <div class="card">
-    <h3>Record (max {_esc(config.get('max_start_attempts', s.get('max_start_attempts')))} per plan)</h3>
-    <table><tr><th>Plan ID</th><th>Attempts</th></tr>{_dict_rows(s.get('record_start_attempts', {}), 'Plan', 'Attempts')}</table>
-  </div>
 </div>
 
 <h2>Config reference</h2>
@@ -200,8 +204,6 @@ def render_page(s: Dict[str, Any]) -> bytes:
     <dt>Main loop interval (s)</dt><dd>{_esc(config.get('main_loop_seconds'))}</dd>
     <dt>CSV reload interval when idle (s)</dt><dd>{_esc(config.get('csv_reload_idle_every_seconds'))}</dd>
     <dt>Game status check interval (s)</dt><dd>{_esc(config.get('game_status_check_every_seconds'))}</dd>
-    <dt>OBS retry interval (s)</dt><dd>{_esc(config.get('obs_retry_seconds'))}</dd>
-    <dt>Start verify timeout (s)</dt><dd>{_esc(config.get('start_verify_timeout_seconds'))}</dd>
   </dl>
 </div>
 """
@@ -219,19 +221,6 @@ def render_page(s: Dict[str, Any]) -> bytes:
 </body>
 </html>
 """.encode("utf-8")
-
-
-def _active_plan_card(p: Optional[Dict[str, Any]]) -> str:
-    if not p:
-        return '<p class="muted">none</p>'
-    return f"""<dl>
-      <dt>Liga / Title</dt><dd>{_esc(p.get('liga'))} - {_esc(p.get('short_title'))}</dd>
-      <dt>Game ID</dt><dd>{_esc(p.get('game_id'))}</dd>
-      <dt>Plan ID</dt><dd>{_esc(p.get('plan_id'))}</dd>
-      <dt>Window</dt><dd>{_esc(p.get('start_time'))} &rarr; {_esc(p.get('stop_time'))}</dd>
-      <dt>Stream server</dt><dd>{_esc(p.get('stream_server'))}</dd>
-      <dt>Stream key</dt><dd class="key">{_esc(p.get('stream_key'))}</dd>
-    </dl>"""
 
 
 class _Handler(BaseHTTPRequestHandler):
